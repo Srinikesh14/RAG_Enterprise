@@ -1,0 +1,60 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "enterprise-rag-api"
+version = "0.1.0"
+description = "FastAPI application boundary for the Enterprise RAG Platform"
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi",
+    "uvicorn[standard]",
+    "pydantic",
+    "pydantic-settings",
+    "sqlalchemy",
+    "psycopg[binary]",
+    "alembic",
+    "python-multipart",
+    "authlib",
+    "python-jose[cryptography]",
+    "structlog",
+]
+
+[project.optional-dependencies]
+ai = [
+    "langchain",
+    "langgraph",
+    "langchain-community",
+    "langchain-ollama",
+    "langchain-qdrant",
+    "qdrant-client",
+    "rank-bm25",
+]
+workers = [
+    "celery",
+    "redis",
+    "flower",
+    "minio",
+]
+dev = [
+    "pytest",
+    "pytest-asyncio",
+    "httpx",
+    "ruff",
+    "mypy",
+]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
