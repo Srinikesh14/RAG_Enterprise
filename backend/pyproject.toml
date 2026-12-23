@@ -37,6 +37,12 @@ workers = [
     "flower",
     "minio",
 ]
+storage = [
+    "minio",
+]
+queue = [
+    "redis",
+]
 dev = [
     "pytest",
     "pytest-asyncio",

@@ -7,12 +7,33 @@ name = "enterprise-rag-ai"
 version = "0.1.0"
 description = "Independent AI engine package boundary for the Enterprise RAG Platform"
 requires-python = ">=3.11"
+dependencies = [
+    "pydantic>=2",
+]
 
 [project.optional-dependencies]
 dev = [
     "pytest",
     "pytest-asyncio",
     "ruff",
+]
+documents = ["python-docx", "python-pptx", "PyPDF2"]
+tables = ["openpyxl", "xlrd"]
+images = ["Pillow", "pytesseract"]
+web = ["beautifulsoup4"]
+audio = ["faster-whisper"]
+video = ["opencv-python"]
+all = [
+    "python-docx",
+    "python-pptx",
+    "PyPDF2",
+    "openpyxl",
+    "xlrd",
+    "Pillow",
+    "pytesseract",
+    "beautifulsoup4",
+    "faster-whisper",
+    "opencv-python",
 ]
 
 [tool.setuptools.packages.find]

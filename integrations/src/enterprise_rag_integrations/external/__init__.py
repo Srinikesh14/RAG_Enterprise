@@ -1,1 +1,1 @@
-"""Other external integration package."""
+"""Connectors for generic enterprise SaaS APIs."""

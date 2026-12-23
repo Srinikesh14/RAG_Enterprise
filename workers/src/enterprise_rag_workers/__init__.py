@@ -1,1 +1,1 @@
-"""Background worker package boundary."""
+"""Background ingestion, retry, reconciliation, and synchronization workers."""
