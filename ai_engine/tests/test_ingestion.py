@@ -5,7 +5,9 @@ from PIL import Image
 
 from enterprise_rag_ai.ingestion import (
     CsvProcessor,
+    DocumentParsingEngine,
     DocxProcessor,
+    FormatDetector,
     HtmlProcessor,
     ImageProcessor,
     JsonProcessor,
@@ -130,3 +132,56 @@ def test_structural_analysis() -> None:
     assert analysis["character_count"] > 0
     enriched = analyze_structure(document)
     assert enriched.metadata.extra["structural_analysis"]["word_count"] > 0
+
+
+def test_parsing_engine_docx_schema_and_provenance(tmp_path: Path) -> None:
+    pytest.importorskip("docx")
+    from docx import Document as DocxDocument
+
+    source = tmp_path / "policy.docx"
+    package = DocxDocument()
+    package.add_heading("Leave Policy", level=1)
+    package.add_paragraph("Employees receive annual leave.")
+    table = package.add_table(rows=2, cols=2)
+    table.rows[0].cells[0].text = "Category"
+    table.rows[0].cells[1].text = "Days"
+    table.rows[1].cells[0].text = "Permanent"
+    table.rows[1].cells[1].text = "24"
+    package.save(source)
+
+    document = DocumentParsingEngine().parse(source)
+    assert document.metadata.extra["extraction_status"] == "success"
+    assert document.metadata.extra["parser_used"] == "DocxProcessor"
+    assert document.tables[0].headers == ["Category", "Days"]
+    assert all(item.provenance.get("document") for item in document.content)
+
+
+def test_parsing_engine_xlsx_preserves_worksheet_and_formula(tmp_path: Path) -> None:
+    pytest.importorskip("openpyxl")
+    from openpyxl import Workbook
+
+    source = tmp_path / "finance.xlsx"
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.title = "Finance"
+    sheet.append(["Name", "Amount"])
+    sheet.append(["Revenue", 100])
+    sheet.append(["Tax", "=B3*0.2"])
+    workbook.save(source)
+
+    document = DocumentParsingEngine().parse(source)
+    table = document.tables[0]
+    assert table.name == "Finance"
+    assert table.headers == ["Name", "Amount"]
+    assert table.metadata["formulas"]["B3"] == "=B3*0.2"
+
+
+def test_format_detector_and_unsupported_extension(tmp_path: Path) -> None:
+    source = tmp_path / "not-a-pdf.pdf"
+    source.write_text("plain text", encoding="utf-8")
+
+    detected_type, detected_mime = FormatDetector().detect(source)
+    assert detected_type == "pdf"
+    assert detected_mime == "application/pdf"
+    document = DocumentParsingEngine().parse(source)
+    assert document.metadata.extra["extraction_status"] == "failed"

@@ -35,6 +35,8 @@
 - Live Google Drive, SharePoint, Confluence, S3, database, and REST credentials were not available.
 - ClamAV scanning is not bundled; deployment must provide an implementation before production use.
 - Qdrant indexing is intentionally downstream and not performed during ingestion.
+- Module 4 is implemented as canonical parsing and routing, with optional Tesseract OCR and PyMuPDF/PyPDF2 PDF fallbacks.
+- Vision-language interpretation, distributed concurrency, and process-level parsing timeouts remain deployment integrations.
 
 ## Validation Rule
 

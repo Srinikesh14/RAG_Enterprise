@@ -20,6 +20,12 @@ from .models import (
     TextContent,
     VideoContent,
 )
+from .parsing import (
+    DocumentParsingEngine,
+    FormatDetector,
+    ParsingConfig,
+    TesseractOcrEngine,
+)
 from .processors import (
     AudioProcessor,
     BaseProcessor,
@@ -66,7 +72,9 @@ __all__ = [
     "Document",
     "DocumentKind",
     "DocumentMetadata",
+    "DocumentParsingEngine",
     "DocxProcessor",
+    "FormatDetector",
     "HtmlProcessor",
     "ImageContent",
     "ImageProcessor",
@@ -74,6 +82,7 @@ __all__ = [
     "JsonProcessor",
     "LocalFileConnector",
     "MarkdownProcessor",
+    "ParsingConfig",
     "PdfProcessor",
     "PptxProcessor",
     "Processor",
@@ -82,6 +91,7 @@ __all__ = [
     "StructuralAnalyzer",
     "StructuredContent",
     "TableContent",
+    "TesseractOcrEngine",
     "TextContent",
     "TextProcessor",
     "ValidationResult",

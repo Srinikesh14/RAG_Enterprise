@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import csv
 import json
+import os
 import re
 import urllib.parse
 import urllib.request
@@ -20,6 +21,7 @@ from .models import (
     ImageContent,
     StructuredContent,
     TableContent,
+    TextContent,
 )
 from .validation import compute_sha256, detect_mime_type
 
@@ -119,9 +121,34 @@ class HtmlProcessor(BaseProcessor):
 
             soup = BeautifulSoup(html, "html.parser")
             title = soup.title.get_text(" ", strip=True) if soup.title else ""
-            for element in soup(["script", "style", "noscript"]):
+            for element in soup(["script", "style", "noscript", "nav", "footer"]):
                 element.decompose()
             text = soup.get_text("\n", strip=True)
+            for index, heading in enumerate(soup.select("h1, h2, h3, h4, h5, h6"), start=1):
+                value = heading.get_text(" ", strip=True)
+                if value:
+                    item = TextContent(
+                        text=value,
+                        section=heading.name,
+                        extraction_method="beautifulsoup",
+                        provenance={"document": str(path), "html_tag": heading.name},
+                    )
+                    document.content.append(item)
+            for index, table_tag in enumerate(soup.find_all("table"), start=1):
+                rows = [
+                    [cell.get_text(" ", strip=True) for cell in row.find_all(["th", "td"])]
+                    for row in table_tag.find_all("tr")
+                ]
+                rows = [row for row in rows if row]
+                table = TableContent(
+                    name=f"Table {index}",
+                    headers=rows[0] if rows else [],
+                    rows=rows[1:] if rows else [],
+                    extraction_method="beautifulsoup",
+                    provenance={"document": str(path), "table_index": index},
+                )
+                document.tables.append(table)
+                document.content.append(table)
         except ImportError:
             title_match = re.search(r"<title[^>]*>(.*?)</title>", html, re.IGNORECASE | re.DOTALL)
             title = (
@@ -145,21 +172,43 @@ class DocxProcessor(BaseProcessor):
     def process(self, source: str | Path, **kwargs: Any) -> Document:
         path = Path(source)
         paragraphs: list[str] = []
+        paragraph_items: list[TextContent] = []
         tables: list[TableContent] = []
         title = ""
         try:
             from docx import Document as DocxDocument
 
             package = DocxDocument(str(path))
-            paragraphs = [
-                paragraph.text for paragraph in package.paragraphs if paragraph.text.strip()
-            ]
+            for index, paragraph in enumerate(package.paragraphs, start=1):
+                value = paragraph.text.strip()
+                if not value:
+                    continue
+                paragraphs.append(value)
+                item = TextContent(
+                    text=value,
+                    section=paragraph.style.name if paragraph.style else None,
+                    extraction_method="python-docx",
+                    provenance={"document": str(path), "paragraph_index": index},
+                )
+                item.metadata["heading"] = bool(
+                    paragraph.style and paragraph.style.name.lower().startswith("heading")
+                )
+                item.metadata["style"] = paragraph.style.name if paragraph.style else None
+                paragraph_items.append(item)
             title = paragraphs[0] if paragraphs else ""
             for index, table in enumerate(package.tables, start=1):
                 rows = [[cell.text for cell in row.cells] for row in table.rows]
                 headers = rows[0] if rows else []
                 data_rows = rows[1:] if rows else []
-                tables.append(TableContent(name=f"Table {index}", headers=headers, rows=data_rows))
+                tables.append(
+                    TableContent(
+                        name=f"Table {index}",
+                        headers=headers,
+                        rows=data_rows,
+                        extraction_method="python-docx",
+                        provenance={"document": str(path), "table_index": index},
+                    )
+                )
         except Exception:  # noqa: BLE001
             # A zip/XML fallback keeps DOCX text extraction available without python-docx.
             try:
@@ -180,7 +229,10 @@ class DocxProcessor(BaseProcessor):
         document.metadata.title = title or None
         document.add_text("\n".join(paragraphs))
         document.tables.extend(tables)
+        document.content.extend(tables)
+        document.content.extend(paragraph_items)
         document.metadata.extra["paragraph_count"] = len(paragraphs)
+        document.metadata.extra["table_count"] = len(tables)
         return document
 
 
@@ -191,8 +243,12 @@ class PptxProcessor(BaseProcessor):
     def process(self, source: str | Path, **kwargs: Any) -> Document:
         path = Path(source)
         slides: list[str] = []
+        content: list[TextContent | TableContent] = []
+        tables: list[TableContent] = []
+        image_count = 0
         try:
             from pptx import Presentation
+            from pptx.enum.shapes import MSO_SHAPE_TYPE
 
             presentation = Presentation(str(path))
             for index, slide in enumerate(presentation.slides, start=1):
@@ -202,7 +258,35 @@ class PptxProcessor(BaseProcessor):
                     if hasattr(shape, "text") and shape.text.strip()
                 ]
                 if texts:
-                    slides.append(f"Slide {index}\n" + "\n".join(texts))
+                    value = "\n".join(texts)
+                    slides.append(f"Slide {index}\n" + value)
+                    content.append(
+                        TextContent(
+                            text=value,
+                            page_number=index,
+                            section=f"Slide {index}",
+                            extraction_method="python-pptx",
+                            provenance={"document": str(path), "slide_number": index},
+                        )
+                    )
+                for shape in slide.shapes:
+                    if getattr(shape, "shape_type", None) == MSO_SHAPE_TYPE.PICTURE:
+                        image_count += 1
+                    if getattr(shape, "has_table", False):
+                        table_rows = [
+                            [cell.text.strip() for cell in row.cells]
+                            for row in shape.table.rows
+                        ]
+                        table = TableContent(
+                            name=f"Slide {index} Table {len(tables) + 1}",
+                            headers=table_rows[0] if table_rows else [],
+                            rows=table_rows[1:] if table_rows else [],
+                            page_number=index,
+                            extraction_method="python-pptx",
+                            provenance={"document": str(path), "slide_number": index},
+                        )
+                        tables.append(table)
+                        content.append(table)
         except ImportError:
             with zipfile.ZipFile(path) as archive:
                 slide_names = sorted(
@@ -224,7 +308,11 @@ class PptxProcessor(BaseProcessor):
 
         document = Document(metadata=_metadata(path))
         document.metadata.extra["slide_count"] = len(slides)
+        document.metadata.extra["table_count"] = len(tables)
+        document.metadata.extra["image_count"] = image_count
         document.add_text("\n\n".join(slides))
+        document.tables.extend(tables)
+        document.content.extend(content)
         return document
 
 
@@ -235,29 +323,105 @@ class PdfProcessor(BaseProcessor):
     def process(self, source: str | Path, **kwargs: Any) -> Document:
         path = Path(source)
         pages: list[str] = []
+        content: list[TextContent] = []
         title = None
+        ocr_pages: list[int] = []
+        warnings: list[str] = []
+        page_count = 0
         try:
-            from PyPDF2 import PdfReader
+            try:
+                import pymupdf as fitz
+            except ImportError:
+                import fitz
 
-            reader = PdfReader(str(path))
-            for index, page in enumerate(reader.pages, start=1):
-                text = page.extract_text() or ""
-                if text.strip():
-                    pages.append(f"Page {index}\n{text.strip()}")
-            metadata = reader.metadata
-            title = getattr(metadata, "title", None) if metadata else None
+            pdf = fitz.open(str(path))
+            page_count = pdf.page_count
+            title = pdf.metadata.get("title") or None
+            for index, page in enumerate(pdf, start=1):
+                text = page.get_text("text").strip()
+                if len(text) >= 40:
+                    pages.append(f"Page {index}\n{text}")
+                    content.append(
+                        TextContent(
+                            text=text,
+                            page_number=index,
+                            extraction_method="pymupdf",
+                            provenance={"document": str(path), "page_number": index},
+                        )
+                    )
+                else:
+                    ocr_pages.append(index)
+                    ocr_engine = kwargs.get("ocr_engine")
+                    if ocr_engine is not None:
+                        try:
+                            pixmap = page.get_pixmap(dpi=200)
+                            import tempfile
+
+                            with tempfile.NamedTemporaryFile(suffix=".png", delete=False) as image:
+                                image_path = image.name
+                            pixmap.save(image_path)
+                            try:
+                                ocr_text, confidence = ocr_engine.extract(
+                                    image_path,
+                                    languages=kwargs.get("ocr_languages", "eng"),
+                                )
+                            finally:
+                                Path(image_path).unlink(missing_ok=True)
+                            if ocr_text:
+                                pages.append(f"Page {index}\n{ocr_text}")
+                                content.append(
+                                    TextContent(
+                                        text=ocr_text,
+                                        page_number=index,
+                                        extraction_method="pymupdf+tesseract",
+                                        extraction_confidence=confidence,
+                                        provenance={"document": str(path), "page_number": index},
+                                    )
+                                )
+                        except Exception as exc:  # noqa: BLE001
+                            ocr_pages.append(index)
+                            warnings.append(f"OCR page {index} failed: {exc}")
+                            continue
+            pdf.close()
+            document_error = ""
+        except ImportError:
+            try:
+                from PyPDF2 import PdfReader
+
+                reader = PdfReader(str(path))
+                page_count = len(reader.pages)
+                for index, page in enumerate(reader.pages, start=1):
+                    text = page.extract_text() or ""
+                    if text.strip():
+                        pages.append(f"Page {index}\n{text.strip()}")
+                        content.append(
+                            TextContent(
+                                text=text.strip(),
+                                page_number=index,
+                                extraction_method="pypdf2",
+                                provenance={"document": str(path), "page_number": index},
+                            )
+                        )
+                metadata = reader.metadata
+                title = getattr(metadata, "title", None) if metadata else None
+                document_error = ""
+            except Exception as exc:  # noqa: BLE001
+                document_error = str(exc)
         except Exception as exc:  # noqa: BLE001
-            # PyPDF2 is optional; return a valid document while recording extraction failure.
             document_error = str(exc)
         else:
-            document_error = ""
+            pass
 
         document = Document(metadata=_metadata(path, "application/pdf"))
         document.metadata.title = title or None
-        document.metadata.extra["page_count"] = len(pages)
+        document.metadata.extra["page_count"] = page_count or len(pages)
         document.metadata.extra["text_extracted"] = bool(pages)
         document.metadata.extra["extraction_error"] = document_error or None
+        document.metadata.extra["ocr_pages"] = ocr_pages
+        document.metadata.extra["ocr_used"] = bool(ocr_pages and kwargs.get("ocr_engine"))
+        document.metadata.extra["warnings"] = warnings
         document.add_text("\n\n".join(pages))
+        document.content.extend(content)
         return document
 
 
@@ -294,9 +458,17 @@ class XlsxProcessor(BaseProcessor):
             from openpyxl import load_workbook
 
             workbook = load_workbook(str(path), read_only=True, data_only=True)
+            formula_workbook = load_workbook(str(path), read_only=False, data_only=False)
             for worksheet in workbook.worksheets:
                 rows = [[value for value in row] for row in worksheet.iter_rows(values_only=True)]
                 rows = [row for row in rows if any(value is not None for value in row)]
+                formula_sheet = formula_workbook[worksheet.title]
+                formulas = {
+                    cell.coordinate: cell.value
+                    for row in formula_sheet.iter_rows()
+                    for cell in row
+                    if isinstance(cell.value, str) and cell.value.startswith("=")
+                }
                 table = TableContent(
                     name=worksheet.title,
                     headers=[
@@ -307,6 +479,18 @@ class XlsxProcessor(BaseProcessor):
                         [str(value) if value is not None else "" for value in row]
                         for row in (rows[1:] if rows else [])
                     ],
+                    extraction_method="openpyxl",
+                    provenance={
+                        "document": str(path),
+                        "worksheet": worksheet.title,
+                        "merged_cells": [
+                            str(cell_range)
+                            for cell_range in (
+                                formula_workbook[worksheet.title].merged_cells.ranges
+                            )
+                        ],
+                    },
+                    metadata={"formulas": formulas},
                 )
                 tables.append(table)
                 text_parts.append(
@@ -465,6 +649,7 @@ class ImageProcessor(BaseProcessor):
         width = height = None
         image_format = None
         alt_text = ""
+        confidence = None
         try:
             from PIL import Image
 
@@ -477,8 +662,25 @@ class ImageProcessor(BaseProcessor):
         try:
             import pytesseract
             from PIL import Image
+            executable = Path(
+                os.getenv("RAG_TESSERACT_PATH", r"C:\Program Files\Tesseract-OCR\tesseract.exe")
+            )
+            if executable.is_file():
+                pytesseract.pytesseract.tesseract_cmd = str(executable)
 
-            alt_text = pytesseract.image_to_string(str(path)).strip()
+            languages = kwargs.get("ocr_languages", "eng")
+            alt_text = pytesseract.image_to_string(str(path), lang=languages).strip()
+            data = pytesseract.image_to_data(
+                str(path),
+                lang=languages,
+                output_type=pytesseract.Output.DICT,
+            )
+            scores = [
+                float(value)
+                for value in data.get("conf", [])
+                if str(value).strip() not in {"", "-1"}
+            ]
+            confidence = sum(scores) / len(scores) if scores else None
         except (ImportError, RuntimeError, OSError):
             alt_text = ""
 
@@ -488,6 +690,9 @@ class ImageProcessor(BaseProcessor):
             height=height,
             format=image_format,
             alt_text=alt_text,
+            extraction_method="tesseract" if alt_text else None,
+            extraction_confidence=confidence,
+            provenance={"document": str(path), "image_format": image_format},
         )
         document = Document(metadata=_metadata(path))
         document.images.append(item)

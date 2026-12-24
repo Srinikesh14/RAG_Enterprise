@@ -59,7 +59,20 @@ class ProcessorRegistry:
         parsed = urlparse(text)
         if parsed.scheme in {"http", "https"}:
             return WebUrlProcessor()
-        suffix = Path(text).suffix.lower()
+        path = Path(text)
+        suffix = path.suffix.lower()
+        if path.is_file():
+            try:
+                with path.open("rb") as stream:
+                    signature = stream.read(16)
+            except OSError:
+                signature = b""
+            if signature.startswith(b"%PDF") and suffix != ".pdf":
+                return None
+            if signature.startswith(b"\x89PNG") and suffix not in {".png", ".apng"}:
+                return None
+            if signature.startswith(b"\xff\xd8\xff") and suffix not in {".jpg", ".jpeg"}:
+                return None
         return self._by_extension.get(suffix)
 
     def get(self, source: str | Path) -> Processor | None:

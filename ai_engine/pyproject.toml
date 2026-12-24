@@ -17,7 +17,7 @@ dev = [
     "pytest-asyncio",
     "ruff",
 ]
-documents = ["python-docx", "python-pptx", "PyPDF2"]
+documents = ["python-docx", "python-pptx", "PyPDF2", "PyMuPDF"]
 tables = ["openpyxl", "xlrd"]
 images = ["Pillow", "pytesseract"]
 web = ["beautifulsoup4"]
@@ -27,6 +27,7 @@ all = [
     "python-docx",
     "python-pptx",
     "PyPDF2",
+    "PyMuPDF",
     "openpyxl",
     "xlrd",
     "Pillow",

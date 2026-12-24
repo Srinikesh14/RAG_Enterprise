@@ -114,7 +114,15 @@ class Document(BaseModel):
     structured: list[StructuredContent] = Field(default_factory=list)
 
     def add_text(self, text: str, **metadata: Any) -> TextContent:
-        item = TextContent(text=text, metadata=metadata)
+        item = TextContent(
+            text=text,
+            document_id=self.id,
+            provenance={
+                "document": self.metadata.source,
+                "filename": self.metadata.filename,
+            },
+            metadata=metadata,
+        )
         self.content.append(item)
         if text and not self.text:
             self.text = text
