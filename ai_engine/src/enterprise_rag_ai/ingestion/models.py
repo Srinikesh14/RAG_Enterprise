@@ -18,6 +18,7 @@ class DocumentKind(str, Enum):
     AUDIO = "audio"
     VIDEO = "video"
     STRUCTURED = "structured"
+    LINK = "link"
 
 
 class DocumentMetadata(BaseModel):
@@ -68,6 +69,13 @@ class TableContent(ContentItem):
     rows: list[list[Any]] = Field(default_factory=list)
 
 
+class LinkContent(ContentItem):
+    kind: DocumentKind = DocumentKind.LINK
+    text: str = ""
+    url: str
+    title: str | None = None
+
+
 class ImageContent(ContentItem):
     kind: DocumentKind = DocumentKind.IMAGE
     path: str | None = None
@@ -108,6 +116,7 @@ class Document(BaseModel):
     content: list[ContentItem] = Field(default_factory=list)
     text: str = ""
     tables: list[TableContent] = Field(default_factory=list)
+    links: list[LinkContent] = Field(default_factory=list)
     images: list[ImageContent] = Field(default_factory=list)
     audio: list[AudioContent] = Field(default_factory=list)
     videos: list[VideoContent] = Field(default_factory=list)
@@ -128,6 +137,31 @@ class Document(BaseModel):
             self.text = text
         elif text:
             self.text = f"{self.text}\n{text}"
+        return item
+
+    def add_link(
+        self,
+        text: str,
+        url: str,
+        *,
+        extraction_method: str | None = None,
+        provenance: dict[str, Any] | None = None,
+        **metadata: Any,
+    ) -> LinkContent:
+        item = LinkContent(
+            text=text,
+            url=url,
+            document_id=self.id,
+            extraction_method=extraction_method,
+            provenance={
+                "document": self.metadata.source,
+                "filename": self.metadata.filename,
+                **(provenance or {}),
+            },
+            metadata=metadata,
+        )
+        self.links.append(item)
+        self.content.append(item)
         return item
 
 

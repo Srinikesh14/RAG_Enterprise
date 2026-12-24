@@ -38,6 +38,12 @@ flowchart LR
 PyMuPDF is preferred for PDF text extraction and low-text page detection; PyPDF2 remains a fallback.
 python-docx, openpyxl, python-pptx, Pillow, and BeautifulSoup provide OOXML/HTML/image support.
 Tesseract is optional and is exposed through `TesseractOcrEngine`; it is not invoked when native text is available.
+PDF table extraction uses PyMuPDF's geometry-aware `Page.find_tables()` and preserves each page reference;
+it detects visible table boundaries, but cannot infer a table reliably from ordinary prose or loosely aligned
+text with no row/column structure. HTML, Markdown, DOCX, PPTX, and PDF hyperlinks are emitted as canonical
+`LinkContent` with their displayed text, target, extraction method, and source location. Only HTTP(S),
+`mailto:`, `tel:`, and relative targets are retained; script, data, file, and credential-bearing web URLs are
+excluded. The test UI only activates safe absolute HTTP(S)/mailto/tel links.
 
 Environment settings:
 

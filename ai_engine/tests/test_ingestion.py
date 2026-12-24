@@ -185,3 +185,61 @@ def test_format_detector_and_unsupported_extension(tmp_path: Path) -> None:
     assert detected_mime == "application/pdf"
     document = DocumentParsingEngine().parse(source)
     assert document.metadata.extra["extraction_status"] == "failed"
+
+
+def test_pdf_table_and_hyperlink_extraction(tmp_path: Path) -> None:
+    pymupdf = pytest.importorskip("pymupdf")
+    source = tmp_path / "policy.pdf"
+    pdf = pymupdf.open()
+    page = pdf.new_page()
+    x_edges = [72, 280, 430]
+    y_edges = [72, 104, 136, 168]
+    for x in x_edges:
+        page.draw_line((x, y_edges[0]), (x, y_edges[-1]))
+    for y in y_edges:
+        page.draw_line((x_edges[0], y), (x_edges[-1], y))
+    for y, left, right in [
+        (94, "Category", "Days"),
+        (126, "Permanent", "24"),
+        (158, "Contract", "12"),
+    ]:
+        page.insert_text((82, y), left)
+        page.insert_text((290, y), right)
+    page.insert_text((72, 210), "More policy information is available at the official website.")
+    page.insert_link(
+        {
+            "kind": pymupdf.LINK_URI,
+            "from": pymupdf.Rect(72, 215, 260, 230),
+            "uri": "https://example.org/policy",
+        }
+    )
+    pdf.save(source)
+    pdf.close()
+
+    document = PdfProcessor().process(source)
+    assert document.tables[0].headers == ["Category", "Days"]
+    assert document.tables[0].rows == [["Permanent", "24"], ["Contract", "12"]]
+    assert document.tables[0].page_number == 1
+    assert document.links[0].url == "https://example.org/policy"
+    assert document.links[0].provenance["page_number"] == 1
+
+
+def test_html_and_markdown_links_retain_targets_and_reject_script_urls(
+    tmp_path: Path,
+) -> None:
+    html = tmp_path / "links.html"
+    html.write_text(
+        '<main><a href="https://example.org/docs">Docs</a>'
+        '<a href="javascript:alert(1)">bad</a></main>',
+        encoding="utf-8",
+    )
+    html_document = HtmlProcessor().process(html)
+    assert [(link.text, link.url) for link in html_document.links] == [
+        ("Docs", "https://example.org/docs")
+    ]
+
+    markdown = tmp_path / "links.md"
+    markdown.write_text("[Reference](https://example.org/reference)", encoding="utf-8")
+    markdown_document = MarkdownProcessor().process(markdown)
+    assert markdown_document.links[0].text == "Reference"
+    assert markdown_document.links[0].url == "https://example.org/reference"

@@ -1,6 +1,8 @@
 """Tenant-scoped HTTP routes for ingestion and document management."""
 
-from typing import Annotated
+import tempfile
+from pathlib import Path
+from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
 from fastapi.responses import Response
@@ -28,6 +30,44 @@ router = APIRouter()
 Tenant = Annotated[str, Depends(get_tenant_id)]
 Actor = Annotated[str, Depends(get_actor_id)]
 Service = Annotated[IngestionService, Depends(get_ingestion_service)]
+
+
+@router.post("/ingestion/parse-preview")
+async def parse_document_preview(
+    file: Annotated[UploadFile, File()],
+    tenant_id: Tenant,
+) -> dict[str, Any]:
+    """Synchronously parse an uploaded file for UI/testing without persisting it."""
+    del tenant_id
+    content = await file.read(100 * 1024 * 1024 + 1)
+    if not content:
+        raise HTTPException(status_code=422, detail="Uploaded file is empty")
+    if len(content) > 100 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail="Preview file exceeds 100 MB")
+
+    suffix = Path(file.filename or "upload").suffix.lower()
+    temporary_path: str | None = None
+    try:
+        with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as temporary:
+            temporary.write(content)
+            temporary_path = temporary.name
+
+        try:
+            from enterprise_rag_ai.ingestion import DocumentParsingEngine
+        except ImportError as exc:
+            raise HTTPException(
+                status_code=503,
+                detail="Document parsing package is not installed in the API environment",
+            ) from exc
+
+        result = DocumentParsingEngine().parse(temporary_path)
+        payload = result.model_dump(mode="json")
+        payload["filename"] = file.filename or "upload"
+        payload["metadata"]["filename"] = file.filename or "upload"
+        return payload
+    finally:
+        if temporary_path:
+            Path(temporary_path).unlink(missing_ok=True)
 
 
 @router.post(

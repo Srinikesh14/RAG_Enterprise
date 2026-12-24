@@ -151,6 +151,63 @@ def test_upload_signature_duplicate_and_empty(client: TestClient) -> None:
     assert invalid_signature.status_code == 409
 
 
+def test_parse_preview_returns_canonical_document(client: TestClient) -> None:
+    response = client.post(
+        "/api/v1/ingestion/parse-preview",
+        headers={"X-Tenant-ID": "tenant-a"},
+        files={"file": ("sample.txt", b"Enterprise document parsing works.", "text/plain")},
+    )
+
+    assert response.status_code == 200
+    result = response.json()
+    assert result["filename"] == "sample.txt"
+    assert result["text"] == "Enterprise document parsing works."
+    assert result["metadata"]["filename"] == "sample.txt"
+    assert result["metadata"]["extra"]["extraction_status"] == "success"
+
+
+def test_parse_preview_returns_pdf_tables_and_links(client: TestClient) -> None:
+    pymupdf = pytest.importorskip("pymupdf")
+    pdf = pymupdf.open()
+    page = pdf.new_page()
+    x_edges = [72, 280, 430]
+    y_edges = [72, 104, 136, 168]
+    for x in x_edges:
+        page.draw_line((x, y_edges[0]), (x, y_edges[-1]))
+    for y in y_edges:
+        page.draw_line((x_edges[0], y), (x_edges[-1], y))
+    for y, left, right in [
+        (94, "Category", "Days"),
+        (126, "Permanent", "24"),
+        (158, "Contract", "12"),
+    ]:
+        page.insert_text((82, y), left)
+        page.insert_text((290, y), right)
+    page.insert_text((72, 210), "More policy information is available at the official website.")
+    page.insert_link(
+        {
+            "kind": pymupdf.LINK_URI,
+            "from": pymupdf.Rect(72, 215, 260, 230),
+            "uri": "https://example.org/policy",
+        }
+    )
+    content = pdf.tobytes()
+    pdf.close()
+
+    response = client.post(
+        "/api/v1/ingestion/parse-preview",
+        headers={"X-Tenant-ID": "tenant-a"},
+        files={"file": ("policy.pdf", content, "application/pdf")},
+    )
+
+    assert response.status_code == 200
+    result = response.json()
+    assert result["tables"][0]["headers"] == ["Category", "Days"]
+    assert result["tables"][0]["rows"] == [["Permanent", "24"], ["Contract", "12"]]
+    assert result["links"][0]["url"] == "https://example.org/policy"
+    assert result["links"][0]["provenance"]["page_number"] == 1
+
+
 def test_retry_requires_failed_job_and_is_tenant_scoped(client: TestClient) -> None:
     upload = client.post(
         "/api/v1/ingestion/upload",

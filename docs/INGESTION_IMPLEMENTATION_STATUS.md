@@ -37,6 +37,7 @@
 - Qdrant indexing is intentionally downstream and not performed during ingestion.
 - Module 4 is implemented as canonical parsing and routing, with optional Tesseract OCR and PyMuPDF/PyPDF2 PDF fallbacks.
 - Vision-language interpretation, distributed concurrency, and process-level parsing timeouts remain deployment integrations.
+- A ChatGPT-style upload test page is available at `http://127.0.0.1:3000`; it uses the backend upload and parse-preview APIs and displays canonical extraction results.
 
 ## Validation Rule
 

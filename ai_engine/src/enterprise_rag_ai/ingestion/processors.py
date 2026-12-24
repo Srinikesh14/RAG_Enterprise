@@ -74,6 +74,26 @@ def _read_text(path: Path, encoding: str = "utf-8") -> str:
         return path.read_text(encoding="utf-8", errors="replace")
 
 
+def _safe_link_target(target: str, source: str | Path) -> str | None:
+    target = target.strip()
+    if not target:
+        return None
+
+    source_url = urllib.parse.urlparse(str(source))
+    if source_url.scheme in {"http", "https"}:
+        target = urllib.parse.urljoin(str(source), target)
+    parsed = urllib.parse.urlparse(target)
+    if parsed.scheme in {"http", "https"}:
+        if not parsed.hostname or parsed.username or parsed.password:
+            return None
+        return target
+    if parsed.scheme in {"mailto", "tel"}:
+        return target
+    if not parsed.scheme and not target.startswith("//"):
+        return target
+    return None
+
+
 class TextProcessor(BaseProcessor):
     extensions = (".txt",)
     mime_types = ("text/plain",)
@@ -101,7 +121,11 @@ class MarkdownProcessor(BaseProcessor):
         document.add_text(text)
         document.metadata.extra["format"] = "markdown"
         document.metadata.extra["heading_count"] = len(re.findall(r"(?m)^#{1,6}\s+", text))
-        document.metadata.extra["link_count"] = len(re.findall(r"!?\[[^\]]*\]\([^)]*\)", text))
+        for label, target in re.findall(r"(?<!!)\[([^\]]+)\]\(([^)]+)\)", text):
+            safe_target = _safe_link_target(target, path)
+            if safe_target:
+                document.add_link(label, safe_target, extraction_method="markdown")
+        document.metadata.extra["link_count"] = len(document.links)
         return document
 
 
@@ -134,6 +158,15 @@ class HtmlProcessor(BaseProcessor):
                         provenance={"document": str(path), "html_tag": heading.name},
                     )
                     document.content.append(item)
+            for index, anchor in enumerate(soup.find_all("a", href=True), start=1):
+                safe_target = _safe_link_target(anchor["href"], path)
+                if safe_target:
+                    document.add_link(
+                        anchor.get_text(" ", strip=True) or safe_target,
+                        safe_target,
+                        extraction_method="beautifulsoup",
+                        provenance={"html_anchor_index": index},
+                    )
             for index, table_tag in enumerate(soup.find_all("table"), start=1):
                 rows = [
                     [cell.get_text(" ", strip=True) for cell in row.find_all(["th", "td"])]
@@ -161,6 +194,7 @@ class HtmlProcessor(BaseProcessor):
 
         document.metadata.title = title or document.metadata.title
         document.metadata.extra["format"] = "html"
+        document.metadata.extra["link_count"] = len(document.links)
         document.add_text(text)
         return document
 
@@ -174,6 +208,7 @@ class DocxProcessor(BaseProcessor):
         paragraphs: list[str] = []
         paragraph_items: list[TextContent] = []
         tables: list[TableContent] = []
+        links: list[dict[str, Any]] = []
         title = ""
         try:
             from docx import Document as DocxDocument
@@ -195,6 +230,29 @@ class DocxProcessor(BaseProcessor):
                 )
                 item.metadata["style"] = paragraph.style.name if paragraph.style else None
                 paragraph_items.append(item)
+                for hyperlink in paragraph._p.iter():
+                    if not hyperlink.tag.endswith("}hyperlink"):
+                        continue
+                    relationship_id = hyperlink.get(
+                        "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}id"
+                    )
+                    relationship = package.part.rels.get(relationship_id)
+                    if relationship is None:
+                        continue
+                    target = _safe_link_target(relationship.target_ref, path)
+                    label = "".join(
+                        node.text or ""
+                        for node in hyperlink.iter()
+                        if node.tag.endswith("}t")
+                    ).strip()
+                    if target:
+                        links.append(
+                            {
+                                "text": label or target,
+                                "url": target,
+                                "paragraph_index": index,
+                            }
+                        )
             title = paragraphs[0] if paragraphs else ""
             for index, table in enumerate(package.tables, start=1):
                 rows = [[cell.text for cell in row.cells] for row in table.rows]
@@ -231,8 +289,19 @@ class DocxProcessor(BaseProcessor):
         document.tables.extend(tables)
         document.content.extend(tables)
         document.content.extend(paragraph_items)
+        for link in links:
+            document.add_link(
+                link["text"],
+                link["url"],
+                extraction_method="python-docx",
+                provenance={
+                    "document": str(path),
+                    "paragraph_index": link["paragraph_index"],
+                },
+            )
         document.metadata.extra["paragraph_count"] = len(paragraphs)
         document.metadata.extra["table_count"] = len(tables)
+        document.metadata.extra["link_count"] = len(document.links)
         return document
 
 
@@ -245,6 +314,7 @@ class PptxProcessor(BaseProcessor):
         slides: list[str] = []
         content: list[TextContent | TableContent] = []
         tables: list[TableContent] = []
+        slide_links: list[dict[str, Any]] = []
         image_count = 0
         try:
             from pptx import Presentation
@@ -287,6 +357,16 @@ class PptxProcessor(BaseProcessor):
                         )
                         tables.append(table)
                         content.append(table)
+                    if hasattr(shape, "click_action"):
+                        target = _safe_link_target(shape.click_action.hyperlink.address, path)
+                        if target:
+                            slide_links.append(
+                                {
+                                    "text": getattr(shape, "text", "").strip() or target,
+                                    "url": target,
+                                    "slide_number": index,
+                                }
+                            )
         except ImportError:
             with zipfile.ZipFile(path) as archive:
                 slide_names = sorted(
@@ -313,6 +393,14 @@ class PptxProcessor(BaseProcessor):
         document.add_text("\n\n".join(slides))
         document.tables.extend(tables)
         document.content.extend(content)
+        for link in slide_links:
+            document.add_link(
+                link["text"],
+                link["url"],
+                extraction_method="python-pptx",
+                provenance={"document": str(path), "slide_number": link["slide_number"]},
+            )
+        document.metadata.extra["link_count"] = len(document.links)
         return document
 
 
@@ -327,6 +415,8 @@ class PdfProcessor(BaseProcessor):
         title = None
         ocr_pages: list[int] = []
         warnings: list[str] = []
+        links: list[dict[str, Any]] = []
+        tables: list[TableContent] = []
         page_count = 0
         try:
             try:
@@ -338,6 +428,51 @@ class PdfProcessor(BaseProcessor):
             page_count = pdf.page_count
             title = pdf.metadata.get("title") or None
             for index, page in enumerate(pdf, start=1):
+                for link in page.get_links():
+                    raw_target = link.get("uri", "")
+                    if not raw_target and link.get("page", -1) >= 0:
+                        raw_target = f"#page={link['page'] + 1}"
+                    target = _safe_link_target(raw_target, path)
+                    if target:
+                        links.append(
+                            {
+                                "url": target,
+                                "text": (
+                                    f"Go to page {link['page'] + 1}"
+                                    if link.get("page", -1) >= 0
+                                    else target
+                                ),
+                                "page_number": index,
+                                "rect": list(link["from"]) if link.get("from") else None,
+                            }
+                        )
+                try:
+                    found_tables = page.find_tables()
+                    for table_index, extracted_table in enumerate(found_tables.tables, start=1):
+                        extracted_rows = extracted_table.extract()
+                        if not extracted_rows:
+                            continue
+                        normalized_rows = [
+                            [str(cell).strip() if cell is not None else "" for cell in row]
+                            for row in extracted_rows
+                        ]
+                        tables.append(
+                            TableContent(
+                                name=f"Page {index} Table {table_index}",
+                                headers=normalized_rows[0],
+                                rows=normalized_rows[1:],
+                                page_number=index,
+                                extraction_method="pymupdf.find_tables",
+                                provenance={
+                                    "document": str(path),
+                                    "page_number": index,
+                                    "bbox": list(extracted_table.bbox),
+                                },
+                            )
+                        )
+                except (AttributeError, RuntimeError, ValueError) as exc:
+                    warnings.append(f"Table detection failed on page {index}: {exc}")
+
                 text = page.get_text("text").strip()
                 if len(text) >= 40:
                     pages.append(f"Page {index}\n{text}")
@@ -420,8 +555,23 @@ class PdfProcessor(BaseProcessor):
         document.metadata.extra["ocr_pages"] = ocr_pages
         document.metadata.extra["ocr_used"] = bool(ocr_pages and kwargs.get("ocr_engine"))
         document.metadata.extra["warnings"] = warnings
+        document.metadata.extra["table_count"] = len(tables)
+        document.metadata.extra["link_count"] = len(links)
         document.add_text("\n\n".join(pages))
         document.content.extend(content)
+        document.tables.extend(tables)
+        document.content.extend(tables)
+        for link in links:
+            document.add_link(
+                link["text"] if link.get("text") else link["url"],
+                link["url"],
+                extraction_method="pymupdf",
+                provenance={
+                    "document": str(path),
+                    "page_number": link["page_number"],
+                    "rect": link["rect"],
+                },
+            )
         return document
 
 
