@@ -27,6 +27,7 @@
 - Alembic SQLite upgrade: passed.
 - Alembic `check`: no new upgrade operations detected.
 - Docker infrastructure definitions remain available for PostgreSQL, Redis, Qdrant, and MinIO.
+- Module 5 focused tests: 23 ingestion and document-intelligence tests passed.
 
 ## Known limitations
 

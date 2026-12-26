@@ -73,4 +73,6 @@ The AI engine is separately installable from `ai_engine/` and has its own test d
 
 **Ingestion foundation implemented.** Upload validation, duplicate detection, tenant-scoped persistence, object storage, processor registry, web protections, source connectors, worker/reconciliation interfaces, and tests are present. Optional document/VLM/ASR dependencies require deployment-specific installation. Live provider credentials and ClamAV integration remain unverified.
 
+**Module 5 document intelligence implemented.** It adds heading and section detection, hierarchical Pydantic structures, metadata inheritance, parent/child semantic chunks, table/image context relationships, cross-reference tracking, provenance, tenant metadata, structured errors, and processing metrics. See [docs/MODULE5_DOCUMENT_INTELLIGENCE.md](docs/MODULE5_DOCUMENT_INTELLIGENCE.md).
+
 See [docs/architecture/README.md](docs/architecture/README.md) for the initial architecture note.

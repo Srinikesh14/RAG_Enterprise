@@ -6,7 +6,7 @@ import os
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Protocol
+from typing import Any, Protocol
 
 from .models import Document, DocumentMetadata
 from .registry import ProcessorRegistry
@@ -204,3 +204,17 @@ class DocumentParsingEngine:
                 }
             )
             return document
+
+    def parse_and_structure(
+        self,
+        source: str | Path,
+        *,
+        intelligence_config: Any | None = None,
+    ) -> tuple[Document, Any]:
+        """Parse Module 4 output and transform it with Module 5."""
+        from .intelligence import DocumentIntelligenceEngine, IntelligenceConfig
+
+        document = self.parse(source)
+        config = intelligence_config or IntelligenceConfig.from_environment()
+        structured = DocumentIntelligenceEngine(config).process(document)
+        return document, structured
